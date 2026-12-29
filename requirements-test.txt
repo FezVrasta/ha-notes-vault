@@ -5,6 +5,9 @@
 # When you bump this, bump PYTHON_VERSION in .github/workflows/ci.yml and the
 # `homeassistant` floor in hacs.json to match.
 pytest-homeassistant-custom-component==0.13.357
+# Its Bluetooth fixture patches habluetooth.util.recover_adapter, removed by later
+# releases. Match the Bluetooth integration manifest in Home Assistant 2026.8.3.
+habluetooth==6.26.5
 # Notes Vault depends on `frontend`, whose Python package the fixtures above leave out.
 # Keep it at the version the pinned Home Assistant's frontend manifest asks for.
 home-assistant-frontend==20260729.7
