@@ -111,6 +111,54 @@ def test_rewrite_links(vault: Vault) -> None:
     )
 
 
+def test_rewrite_links_escapes_apostrophes_in_frontmatter(vault: Vault) -> None:
+    """Generated links stay valid YAML and keep their labels on successive renames."""
+    path = "Integration.md"
+    vault.write_text(
+        path,
+        render_note(
+            {"devices": ["[[HA/Devices/Laptop|Alex's laptop]]"]},
+            "See [[Laptop#Specs]].",
+        ),
+    )
+    for old, new in (("Laptop", "Alex's Laptop"), ("Alex's Laptop", "Mac")):
+        assert vault.rewrite_links({f"HA/Devices/{old}": f"HA/Devices/{new}"}) == [path]
+        note = vault.read_note(path)
+        assert note.valid
+        assert note.frontmatter["devices"] == [f"[[HA/Devices/{new}|Alex's laptop]]"]
+        assert note.body == f"See [[{new}#Specs]]."
+
+
+def test_rewrite_links_preserves_yaml_styles_and_comments(vault: Vault) -> None:
+    """Only single-quoted YAML needs doubled apostrophes."""
+    vault.write_text(
+        "Note.md",
+        "---\n"
+        "single: '[[Lamp]]'  # keep this\n"
+        'double: "[[Lamp]]"\n'
+        "plain: See [[Lamp]]\n"
+        "...\n"
+        "'[[Lamp]]'\n",
+    )
+    vault.rewrite_links({"Lamp": "Pat's Lamp"})
+    assert vault.read_text("Note.md") == (
+        "---\n"
+        "single: '[[Pat''s Lamp]]'  # keep this\n"
+        'double: "[[Pat\'s Lamp]]"\n'
+        "plain: See [[Pat's Lamp]]\n"
+        "...\n"
+        "'[[Pat's Lamp]]'\n"
+    )
+
+
+def test_rewrite_links_keeps_a_malformed_header(vault: Vault) -> None:
+    """An unclosed YAML quote must not stop renames in the body."""
+    header = "---\nbroken: '[[Lamp]]\n---\n"
+    vault.write_text("Note.md", header + "[[Lamp]]")
+    vault.rewrite_links({"Lamp": "Pat's Lamp"})
+    assert vault.read_text("Note.md") == header + "[[Pat's Lamp]]"
+
+
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
