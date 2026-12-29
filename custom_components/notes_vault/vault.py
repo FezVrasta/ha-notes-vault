@@ -11,12 +11,13 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
+from yaml.tokens import ScalarToken
 
 #: Characters Obsidian refuses in a file name, plus the path separators.
 _UNSAFE_NAME = re.compile(r'[\\/:*?"<>|#^\[\]\x00-\x1f]')
@@ -109,6 +110,33 @@ def render_note(frontmatter: dict[str, Any], body: str) -> str:
         width=10_000,
     )
     return f"---\n{dumped}---\n{body}"
+
+
+def _rewrite_quoted_links(text: str, rewrite: Callable[[str], str]) -> str:
+    """Double apostrophes only inside single-quoted YAML, preserving the rest."""
+    header = _FRONTMATTER.match(text)
+    if not header or "[[" not in header[0]:
+        return rewrite(text)
+
+    # Work on the source spans so a rename keeps comments, whitespace and styles.
+    parts: list[str] = []
+    offset = 0
+    try:
+        for token in yaml.scan(header[0], Loader=yaml.SafeLoader):
+            if not isinstance(token, ScalarToken) or token.style != "'":
+                continue
+            start = token.start_mark.index + 1
+            end = token.end_mark.index - 1
+            parts.append(rewrite(text[offset:start]))
+            # The old target can already contain escaped apostrophes.
+            value = text[start:end].replace("''", "'")
+            parts.append(rewrite(value).replace("'", "''"))
+            offset = end
+    except yaml.YAMLError:
+        # Leave a malformed header alone, but still update the Markdown body.
+        return header[0] + rewrite(text[header.end() :])
+    parts.append(rewrite(text[offset:]))
+    return "".join(parts)
 
 
 _LINK_WITH_LABEL = re.compile(r"!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]")
@@ -485,10 +513,19 @@ class Vault:
             + "|".join(re.escape(t) for t in sorted(targets, key=len, reverse=True))
             + r")(?=[\]|#^])"
         )
+
+        def rewrite(text: str) -> str:
+            return pattern.sub(lambda m: f"[[{targets[m.group(1)]}", text)
+
+        needs_escaping = any("'" in old or "'" in new for old, new in renames.items())
         changed: list[str] = []
         for path in self.iter_markdown():
             text = self.read_text(path)
-            updated = pattern.sub(lambda m: f"[[{targets[m.group(1)]}", text)
+            updated = (
+                _rewrite_quoted_links(text, rewrite)
+                if needs_escaping
+                else rewrite(text)
+            )
             if updated != text:
                 self.write_text(path, updated)
                 changed.append(path)
